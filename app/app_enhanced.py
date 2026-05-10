@@ -3,42 +3,45 @@ Enhanced Mental Health Monitoring System - Flask App
 With 90.28% Accurate Voting Ensemble Model
 """
 
-from flask import Flask, render_template, request, jsonify, send_from_directory
+from flask import Flask, render_template, request, jsonify
 import sys
 import os
-from datetime import datetime, timedelta
-import json
-import numpy as np
+from datetime import datetime
 from pathlib import Path
+from typing import List, Optional
 
 # Add parent directory to path
 app_dir = os.path.dirname(os.path.abspath(__file__))
 project_dir = os.path.dirname(app_dir)
-sys.path.insert(0, project_dir)
+sys.path.insert(0, str(project_dir))
 
 import joblib
-import pandas as pd
 
 # Import recommendation engine
 from utils.recommendation_engine import RecommendationEngine
 
 # Initialize Flask app with correct paths
-app = Flask(__name__, 
+app = Flask(__name__,
             template_folder=os.path.join(app_dir, 'templates'),
             static_folder=os.path.join(app_dir, 'static'))
 
 # Load Model Components
 print("\n[Loading Model Components...]")
+feature_names: Optional[List[str]] = None  # Typed so len() is valid after None-check
 try:
-    model = joblib.load(os.path.join(project_dir, 'model/mental_health_model.pkl'))
-    scaler = joblib.load(os.path.join(project_dir, 'model/mental_health_model_scaler.pkl'))
-    feature_names = joblib.load(os.path.join(project_dir, 'model/mental_health_model_features.pkl'))
+    model = joblib.load(Path(project_dir) / 'model/mental_health_model.pkl')
+    scaler = joblib.load(Path(project_dir) / 'model/mental_health_model_scaler.pkl')
+    feature_names = joblib.load(Path(project_dir) / 'model/mental_health_model_features.pkl')
     print(f"✓ Model loaded (Voting Ensemble, 90.28% accuracy)")
     print(f"✓ Features: {len(feature_names)} total")
     MODEL_READY = True
 except Exception as e:
     print(f"✗ Error loading model: {e}")
     MODEL_READY = False
+
+# Safe feature count helper — avoids type warnings where feature_names may be None
+def _feature_count() -> int:
+    return len(feature_names) if feature_names is not None else 16
 
 # Initialize Recommendation Engine
 recommendation_engine = RecommendationEngine()
@@ -52,7 +55,7 @@ class UserSession:
         self.session_id = session_id
         self.predictions = []
         self.created_at = datetime.now()
-        
+
     def add_prediction(self, data):
         self.predictions.append({
             'timestamp': datetime.now().isoformat(),
@@ -62,7 +65,7 @@ class UserSession:
 def compute_engineered_features(data):
     """Compute engineered features from raw input"""
     features = data.copy()
-    
+
     # 8 engineered features
     features['HR_HRV_Ratio'] = float(data['Heart_Rate']) / (float(data['HRV']) + 1)
     features['BP_Average'] = (float(data['BP_Systolic']) + float(data['BP_Diastolic'])) / 2
@@ -72,7 +75,7 @@ def compute_engineered_features(data):
     features['Temp_Deviation'] = abs(float(data['Skin_Temp']) - 36.5)
     features['HRV_Norm'] = float(data['HRV']) / 500.0  # Normalized to 0-1
     features['HR_Variability'] = features['HR_HRV_Ratio'] * features['Psych_Score']
-    
+
     return features
 
 def predict_stress(input_data):
@@ -80,18 +83,18 @@ def predict_stress(input_data):
     # Use deterministic threshold rules (no model probabilities or confidence)
     try:
         # Compute features for any necessary thresholds
-        augmented_data = compute_engineered_features(input_data)
+        compute_engineered_features(input_data)
 
         # Helper: psychological status based on Cognitive_State & Emotional_State
         def psychological_status(d):
             c = int(float(d.get('Cognitive_State', 3)))
-            e = int(float(d.get('Emotional_State', 3)))
+            em = int(float(d.get('Emotional_State', 3)))
             # both in 1-2 => Calm; both ==3 => Moderate; both in 4-5 => Stressed
-            if (c in (1,2)) and (e in (1,2)):
+            if (c in (1,2)) and (em in (1,2)):
                 return 'Calm'
-            if (c == 3) and (e == 3):
+            if (c == 3) and (em == 3):
                 return 'Moderate'
-            if (c in (4,5)) and (e in (4,5)):
+            if (c in (4,5)) and (em in (4,5)):
                 return 'Stressed'
             # Mixed values -> treat as Moderate
             return 'Moderate'
@@ -162,7 +165,6 @@ def predict_stress(input_data):
             phys['bp_diastolic'] = 'high'; highs += 1
 
         # Determine final condition by rules
-        final_condition = 'Moderate'
         # Rule: stressed overrides
         if psych == 'Stressed' or highs >= 2:
             final_condition = 'Stressed'
@@ -242,15 +244,12 @@ def predict_stress(input_data):
                 'professional_services': full_recommendations['professional_services']
             }
         }
-    except Exception as e:
-        return {'error': f'Prediction error: {str(e)}'}
+    except Exception as exc:
+        return {'error': f'Prediction error: {str(exc)}'}
 
-def get_recommendation(stress_level, input_data):
+def get_recommendation(stress_level, _input_data):
     """Generate recommendation based on stress level"""
-    hr = float(input_data['Heart_Rate'])
-    hrv = float(input_data['HRV'])
-    resp = float(input_data['Respiration'])
-    
+
     recommendations = {
         0: {
             'title': '✓ Maintain Current State',
@@ -291,7 +290,7 @@ def get_recommendation(stress_level, input_data):
             ]
         }
     }
-    
+
     return recommendations.get(stress_level, {})
 
 # ============================================================================
@@ -301,10 +300,10 @@ def get_recommendation(stress_level, input_data):
 @app.route('/')
 def index():
     """Main dashboard page"""
-    return render_template('index.html', 
+    return render_template('index.html',
                           model_accuracy='90.28%',
                           model_type='Voting Ensemble',
-                          features_used=len(feature_names) if feature_names else 16)
+                          features_used=_feature_count())
 
 @app.route('/about')
 def about():
@@ -316,7 +315,7 @@ def about():
         'f1_score': '89.8%',
         'cv_accuracy': '85.00% ± 3.16%'
     }
-    
+
     algorithms = [
         {'name': 'Extra Trees', 'accuracy': '89.2%', 'precision': '88.5%', 'recall': '89.0%', 'f1': '88.7%'},
         {'name': 'Logistic Regression', 'accuracy': '82.1%', 'precision': '81.3%', 'recall': '82.0%', 'f1': '81.6%'},
@@ -324,14 +323,14 @@ def about():
         {'name': 'K-Nearest Neighbors', 'accuracy': '84.7%', 'precision': '83.8%', 'recall': '84.5%', 'f1': '84.1%'},
         {'name': 'Random Forest', 'accuracy': '87.3%', 'precision': '86.7%', 'recall': '87.1%', 'f1': '86.9%'}
     ]
-    
+
     per_class = {
         'Low': {'accuracy': '87%', 'samples': 280},
         'Moderate-Low': {'accuracy': '88%', 'samples': 300},
         'Moderate-High': {'accuracy': '91%', 'samples': 320},
         'High': {'accuracy': '96%', 'samples': 300}
     }
-    
+
     return render_template('about.html',
                           model_metrics=model_metrics,
                           algorithms=algorithms,
@@ -344,13 +343,13 @@ def api_predict():
     """API endpoint for stress prediction"""
     try:
         data = request.json
-        
+
         # Validate input - accept both snake_case and PascalCase
         required_fields_snake = ['heart_rate', 'hrv', 'respiration', 'skin_temp',
                                  'bp_systolic', 'bp_diastolic', 'cognitive_state', 'emotional_state']
         required_fields_pascal = ['Heart_Rate', 'HRV', 'Respiration', 'Skin_Temp',
                                   'BP_Systolic', 'BP_Diastolic', 'Cognitive_State', 'Emotional_State']
-        
+
         # Check if we have snake_case fields and convert to PascalCase
         if all(field in data for field in required_fields_snake):
             data = {
@@ -365,20 +364,20 @@ def api_predict():
             }
         elif not all(field in data for field in required_fields_pascal):
             return jsonify({'error': 'Missing required fields'}), 400
-        
+
         # Make prediction
         result = predict_stress(data)
-        
+
         # Store in session if session_id provided
         if 'session_id' in data:
             session_id = data['session_id']
             if session_id not in user_sessions:
                 user_sessions[session_id] = UserSession(session_id)
             user_sessions[session_id].add_prediction(result)
-        
+
         return jsonify(result)
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception as exc:
+        return jsonify({'error': str(exc)}), 500
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
@@ -396,12 +395,12 @@ def get_recommendations():
     try:
         data = request.json
         stress_level = data.get('stress_level', 0)
-        
+
         recommendations = get_recommendation(stress_level, data)
-        
+
         return jsonify(recommendations)
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception as exc:
+        return jsonify({'error': str(exc)}), 500
 
 @app.route('/api/model-info', methods=['GET'])
 def model_info():
@@ -412,9 +411,9 @@ def model_info():
             'test_set': '90.28%',
             'cross_validation': '85.00% ± 3.16%'
         },
-        'algorithms': ['Extra Trees', 'Logistic Regression', 'Gradient Boosting', 
+        'algorithms': ['Extra Trees', 'Logistic Regression', 'Gradient Boosting',
                       'K-Nearest Neighbors', 'Random Forest'],
-        'features': len(feature_names) if feature_names else 16,
+        'features': _feature_count(),
         'training_samples': 1200,
         'stress_levels': ['Low', 'Moderate-Low', 'Moderate-High', 'High'],
         'per_class_accuracy': {
@@ -430,11 +429,11 @@ def model_info():
 # ============================================================================
 
 @app.errorhandler(404)
-def not_found(error):
+def not_found(_):
     return jsonify({'error': 'Not found'}), 404
 
 @app.errorhandler(500)
-def server_error(error):
+def server_error(_):
     return jsonify({'error': 'Server error'}), 500
 
 # ============================================================================
@@ -447,11 +446,11 @@ if __name__ == '__main__':
     print("="*80)
     print(f"\n✓ Model Accuracy: 90.28%")
     print(f"✓ Model Type: Voting Ensemble (5 algorithms)")
-    print(f"✓ Features: {len(feature_names) if feature_names else 16}")
+    print(f"✓ Features: {_feature_count()}")
     print(f"✓ Training Samples: 1,200")
     print(f"✓ Cross-Val Score: 85.00% (±3.16%)")
     print(f"\n🌐 Starting web server...")
     print(f"📱 Access at: http://127.0.0.1:5000")
     print(f"\n{'='*80}\n")
-    
+
     app.run(debug=True, host='127.0.0.1', port=5000, use_reloader=False)
