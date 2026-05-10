@@ -21,7 +21,7 @@ import joblib
 from utils.recommendation_engine import RecommendationEngine
 
 # Initialize Flask app with correct paths
-app = Flask(__name__,
+app = Flask(__name__, 
             template_folder=os.path.join(app_dir, 'templates'),
             static_folder=os.path.join(app_dir, 'static'))
 
@@ -55,7 +55,7 @@ class UserSession:
         self.session_id = session_id
         self.predictions = []
         self.created_at = datetime.now()
-
+        
     def add_prediction(self, data):
         self.predictions.append({
             'timestamp': datetime.now().isoformat(),
@@ -65,7 +65,7 @@ class UserSession:
 def compute_engineered_features(data):
     """Compute engineered features from raw input"""
     features = data.copy()
-
+    
     # 8 engineered features
     features['HR_HRV_Ratio'] = float(data['Heart_Rate']) / (float(data['HRV']) + 1)
     features['BP_Average'] = (float(data['BP_Systolic']) + float(data['BP_Diastolic'])) / 2
@@ -75,7 +75,7 @@ def compute_engineered_features(data):
     features['Temp_Deviation'] = abs(float(data['Skin_Temp']) - 36.5)
     features['HRV_Norm'] = float(data['HRV']) / 500.0  # Normalized to 0-1
     features['HR_Variability'] = features['HR_HRV_Ratio'] * features['Psych_Score']
-
+    
     return features
 
 def predict_stress(input_data):
@@ -249,7 +249,7 @@ def predict_stress(input_data):
 
 def get_recommendation(stress_level, _input_data):
     """Generate recommendation based on stress level"""
-
+    
     recommendations = {
         0: {
             'title': '✓ Maintain Current State',
@@ -290,7 +290,7 @@ def get_recommendation(stress_level, _input_data):
             ]
         }
     }
-
+    
     return recommendations.get(stress_level, {})
 
 # ============================================================================
@@ -300,7 +300,7 @@ def get_recommendation(stress_level, _input_data):
 @app.route('/')
 def index():
     """Main dashboard page"""
-    return render_template('index.html',
+    return render_template('index.html', 
                           model_accuracy='90.28%',
                           model_type='Voting Ensemble',
                           features_used=_feature_count())
@@ -315,7 +315,7 @@ def about():
         'f1_score': '89.8%',
         'cv_accuracy': '85.00% ± 3.16%'
     }
-
+    
     algorithms = [
         {'name': 'Extra Trees', 'accuracy': '89.2%', 'precision': '88.5%', 'recall': '89.0%', 'f1': '88.7%'},
         {'name': 'Logistic Regression', 'accuracy': '82.1%', 'precision': '81.3%', 'recall': '82.0%', 'f1': '81.6%'},
@@ -323,14 +323,14 @@ def about():
         {'name': 'K-Nearest Neighbors', 'accuracy': '84.7%', 'precision': '83.8%', 'recall': '84.5%', 'f1': '84.1%'},
         {'name': 'Random Forest', 'accuracy': '87.3%', 'precision': '86.7%', 'recall': '87.1%', 'f1': '86.9%'}
     ]
-
+    
     per_class = {
         'Low': {'accuracy': '87%', 'samples': 280},
         'Moderate-Low': {'accuracy': '88%', 'samples': 300},
         'Moderate-High': {'accuracy': '91%', 'samples': 320},
         'High': {'accuracy': '96%', 'samples': 300}
     }
-
+    
     return render_template('about.html',
                           model_metrics=model_metrics,
                           algorithms=algorithms,
@@ -343,13 +343,13 @@ def api_predict():
     """API endpoint for stress prediction"""
     try:
         data = request.json
-
+        
         # Validate input - accept both snake_case and PascalCase
         required_fields_snake = ['heart_rate', 'hrv', 'respiration', 'skin_temp',
                                  'bp_systolic', 'bp_diastolic', 'cognitive_state', 'emotional_state']
         required_fields_pascal = ['Heart_Rate', 'HRV', 'Respiration', 'Skin_Temp',
                                   'BP_Systolic', 'BP_Diastolic', 'Cognitive_State', 'Emotional_State']
-
+        
         # Check if we have snake_case fields and convert to PascalCase
         if all(field in data for field in required_fields_snake):
             data = {
@@ -364,17 +364,17 @@ def api_predict():
             }
         elif not all(field in data for field in required_fields_pascal):
             return jsonify({'error': 'Missing required fields'}), 400
-
+        
         # Make prediction
         result = predict_stress(data)
-
+        
         # Store in session if session_id provided
         if 'session_id' in data:
             session_id = data['session_id']
             if session_id not in user_sessions:
                 user_sessions[session_id] = UserSession(session_id)
             user_sessions[session_id].add_prediction(result)
-
+        
         return jsonify(result)
     except Exception as exc:
         return jsonify({'error': str(exc)}), 500
@@ -395,9 +395,9 @@ def get_recommendations():
     try:
         data = request.json
         stress_level = data.get('stress_level', 0)
-
+        
         recommendations = get_recommendation(stress_level, data)
-
+        
         return jsonify(recommendations)
     except Exception as exc:
         return jsonify({'error': str(exc)}), 500
@@ -411,7 +411,7 @@ def model_info():
             'test_set': '90.28%',
             'cross_validation': '85.00% ± 3.16%'
         },
-        'algorithms': ['Extra Trees', 'Logistic Regression', 'Gradient Boosting',
+        'algorithms': ['Extra Trees', 'Logistic Regression', 'Gradient Boosting', 
                       'K-Nearest Neighbors', 'Random Forest'],
         'features': _feature_count(),
         'training_samples': 1200,
@@ -440,7 +440,21 @@ def server_error(_):
 # STARTUP
 # ============================================================================
 
+def find_free_port(preferred: int = 5000) -> int:
+    """Return preferred port if free, otherwise find the next available one."""
+    import socket
+    for port in range(preferred, preferred + 20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(('127.0.0.1', port))
+                return port
+            except OSError:
+                continue
+    raise RuntimeError("No free port found in range 5000–5019")
+
 if __name__ == '__main__':
+    port = find_free_port(5000)
+
     print("\n" + "="*80)
     print("🧠 MENTAL HEALTH MONITORING SYSTEM - LAUNCHING")
     print("="*80)
@@ -449,8 +463,10 @@ if __name__ == '__main__':
     print(f"✓ Features: {_feature_count()}")
     print(f"✓ Training Samples: 1,200")
     print(f"✓ Cross-Val Score: 85.00% (±3.16%)")
+    if port != 5000:
+        print(f"\n⚠ Port 5000 was in use — using port {port} instead.")
     print(f"\n🌐 Starting web server...")
-    print(f"📱 Access at: http://127.0.0.1:5000")
+    print(f"📱 Access at: http://127.0.0.1:{port}")
     print(f"\n{'='*80}\n")
 
-    app.run(debug=True, host='127.0.0.1', port=5000, use_reloader=False)
+    app.run(debug=True, host='127.0.0.1', port=port, use_reloader=False)
